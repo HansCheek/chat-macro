@@ -541,22 +541,37 @@ $script:shutdownPending = $false
 $script:shutdownDue = 0
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
 function Save-ClientWindow([int]$slot, [ClientWindow]$target) {
+    if ($script:running) { return }
+    if ($slot -lt 1 -or $slot -gt 3) { throw '등록할 클라 번호가 올바르지 않습니다.' }
     if ($null -eq $target -or -not $target.Alive()) {
         throw '선택한 창이 닫혔거나 바뀌었습니다. 목록을 새로고침해 주세요.'
     }
-    foreach ($other in $script:boundWindows.Keys) {
+    $previousSlots = @()
+    foreach ($other in @($script:boundWindows.Keys)) {
         $otherWindow = $script:boundWindows[$other]
-        if ($other -ne $slot -and $otherWindow.Alive()) {
-            if ($otherWindow.Handle -eq $target.Handle) { throw "이미 ${other}클로 등록된 창입니다." }
+        if ($other -ne $slot) {
+            if ($otherWindow.Handle -eq $target.Handle) {
+                $previousSlots += $other
+                continue
+            }
+            if (-not $otherWindow.Alive()) { continue }
             if (-not $otherWindow.SameApp($target)) {
                 throw "다른 클라와 동일한 게임의 창을 선택하세요."
             }
         }
     }
+    foreach ($previous in $previousSlots) {
+        $script:boundWindows.Remove($previous)
+        $clientTargets[$previous - 1].Text = '창 등록'
+        $clientTips.SetToolTip($clientTargets[$previous - 1], '')
+    }
     $script:boundWindows[$slot] = $target
     $clientTargets[$slot - 1].Text = '창 등록됨'
     $clientTips.SetToolTip($clientTargets[$slot - 1], "$($target.Title) · PID $($target.Pid)")
     $status.Text = "● ${slot}클 등록 완료 · $($target.Title) (PID $($target.Pid))"
+    if ($previousSlots.Count) {
+        $status.Text = "● $($previousSlots -join ', ')클 기존 등록 해제 → ${slot}클 등록 완료"
+    }
 }
 function Show-WindowPicker([int]$slot) {
     if ($script:running) { return }
@@ -570,7 +585,7 @@ function Show-WindowPicker([int]$slot) {
         $picker.MinimizeBox = $false
         $picker.ClientSize = New-Object System.Drawing.Size(700, 360)
         $picker.Font = $form.Font
-        $info = Add-Text $picker '제목이 같으면 PID, 화면 위치, 이미 등록된 클라 번호로 구분하세요.' 15 12 670 27 9
+        $info = Add-Text $picker 'PID·위치로 구분하세요. 이미 등록된 창을 고르면 기존 등록을 해제하고 옮깁니다.' 15 12 670 27 9
         $list = New-Object System.Windows.Forms.ListBox
         $list.Location = New-Object System.Drawing.Point(15, 44)
         $list.Size = New-Object System.Drawing.Size(670, 250)
@@ -588,7 +603,7 @@ function Show-WindowPicker([int]$slot) {
                 $registered = if ($used.Count) { " · $($used[0])클 등록됨" } else { '' }
                 [void]$list.Items.Add("$($entry.Title)  |  $($entry.ProcessName)  PID $($entry.Pid)  |  $($entry.Geometry)$registered")
             }
-            $info.Text = if ($state.Entries.Count) { '제목이 같으면 PID, 화면 위치, 이미 등록된 클라 번호로 구분하세요.' }
+            $info.Text = if ($state.Entries.Count) { 'PID·위치로 구분하세요. 이미 등록된 창을 고르면 기존 등록을 해제하고 옮깁니다.' }
                          else { 'Gersang 창을 찾지 못했습니다. 게임을 창 모드로 실행하고 새로고침하세요.' }
         }.GetNewClosure()
         $choose = {
