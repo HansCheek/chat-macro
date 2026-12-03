@@ -463,18 +463,63 @@ $autoStop.Add_CheckedChanged({
 })
 $guide = Add-Card 24 430 360 144
 $null = Add-Text $guide '클라별 입력할 내용' 18 12 324 27 11 $true
+# Keep user text outside the launcher's temporary extraction directory.
+$script:clientTextPath = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ChatMacro\client-text.json'
+function Read-ClientText {
+    $values = @('1', '2', '3')
+    try {
+        if ([IO.File]::Exists($script:clientTextPath)) {
+            $saved = [IO.File]::ReadAllText($script:clientTextPath) | ConvertFrom-Json -ErrorAction Stop
+            if ($saved.clientText -is [Array] -and $saved.clientText.Count -eq 3) {
+                for ($i = 0; $i -lt 3; $i++) {
+                    if ($saved.clientText[$i] -is [string] -and $saved.clientText[$i].Length -le 200) {
+                        $values[$i] = $saved.clientText[$i]
+                    }
+                }
+            }
+        }
+    } catch {
+        # Missing or damaged settings must not prevent the application from opening.
+    }
+    return ,$values
+}
+function Save-ClientText {
+    $temporaryPath = $null
+    try {
+        $directory = [IO.Path]::GetDirectoryName($script:clientTextPath)
+        [void][IO.Directory]::CreateDirectory($directory)
+        $temporaryPath = Join-Path $directory ([Guid]::NewGuid().ToString('N') + '.tmp')
+        $json = @{ clientText = @($clientInputs | ForEach-Object { $_.Text }) } | ConvertTo-Json
+        [IO.File]::WriteAllText($temporaryPath, $json, (New-Object Text.UTF8Encoding($false)))
+        if ([IO.File]::Exists($script:clientTextPath)) {
+            [IO.File]::Replace($temporaryPath, $script:clientTextPath, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporaryPath, $script:clientTextPath)
+        }
+    } catch {
+        if ($status) { $status.Text = '● 입력 내용 저장 실패 · 저장 폴더 권한과 여유 공간을 확인하세요.' }
+    } finally {
+        if ($temporaryPath -and [IO.File]::Exists($temporaryPath)) {
+            try { [IO.File]::Delete($temporaryPath) } catch { }
+        }
+    }
+}
+$savedClientText = Read-ClientText
 $clientInputs = @()
 for ($slot = 0; $slot -lt 3; $slot++) {
     $null = Add-Text $guide "$($slot + 1)클" 18 (45 + $slot * 30) 40 24 9
     $clientInput = New-Object System.Windows.Forms.TextBox
     $clientInput.Location = New-Object System.Drawing.Point(62, (43 + $slot * 30))
     $clientInput.Size = New-Object System.Drawing.Size(280, 26)
-    $clientInput.Text = [string]($slot + 1)
+    $clientInput.Text = $savedClientText[$slot]
     $clientInput.MaxLength = 200
     $clientInput.AccessibleName = "$($slot + 1)클 입력할 내용"
     $guide.Controls.Add($clientInput)
     $clientInputs += $clientInput
     $clientChecks[$slot].Tag.Input = $clientInput
+}
+foreach ($clientInput in $clientInputs) {
+    $clientInput.Add_TextChanged({ Save-ClientText })
 }
 $start = Add-Button $form '▶  시작' 24 594 232 50
 $start.BackColor = $accent
@@ -962,6 +1007,7 @@ $form.Add_Shown({
     }
     $timer.Start()
 })
+$form.Add_FormClosing({ Save-ClientText })
 $form.Add_FormClosed({
     $versionToolTip.Dispose()
     $clientTips.Dispose()
