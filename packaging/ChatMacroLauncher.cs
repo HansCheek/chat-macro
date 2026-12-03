@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.ComponentModel;
+using System.Security.Principal;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("채팅 매크로")]
@@ -18,6 +20,7 @@ internal static class ChatMacroLauncher
     [STAThread]
     private static int Main(string[] args)
     {
+        if (!IsAdministrator()) return RestartAsAdministrator(args);
         Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID("Hans.ChatMacro.Beta"));
         Application.EnableVisualStyles();
         if (Array.IndexOf(args, "--updated-start") < 0)
@@ -47,6 +50,40 @@ internal static class ChatMacroLauncher
             return 1;
         }
         finally { Cleanup(session); }
+    }
+
+    internal static bool IsAdministrator()
+    {
+        using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    internal static ProcessStartInfo ElevationInfo(string executable, string[] args)
+    {
+        return new ProcessStartInfo {
+            FileName = executable,
+            Arguments = Array.IndexOf(args, "--updated-start") >= 0 ? "--updated-start" : "",
+            UseShellExecute = true,
+            Verb = "runas",
+            WorkingDirectory = Path.GetDirectoryName(executable),
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+    }
+
+    private static int RestartAsAdministrator(string[] args)
+    {
+        try {
+            using (Process process = Process.Start(ElevationInfo(Application.ExecutablePath, args))) {
+                if (process == null) return 1;
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+        }
+        catch (Win32Exception error) {
+            if (error.NativeErrorCode == 1223) return 0;
+            MessageBox.Show(error.Message, "관리자 권한 실행 오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
     }
 
     internal static void ExtractResources(string directory)

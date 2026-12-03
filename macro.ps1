@@ -194,6 +194,7 @@ public sealed class ClientWindow {
                 catch (UnauthorizedAccessException) {}
             }
         } catch (System.ComponentModel.Win32Exception) {} catch (ArgumentException) {} catch (InvalidOperationException) {} catch (UnauthorizedAccessException) {}
+        if (!String.Equals(process, "Gersang", StringComparison.OrdinalIgnoreCase)) return null;
         string location = minimized ? "최소화됨" : (measured ? String.Format("X {0}, Y {1}", rect.Left, rect.Top) : "위치 미확인");
         string caption = title.Length == 0 ? (String.IsNullOrEmpty(process) ? type : process) : title.ToString();
         return new ClientWindow(hwnd, pid, thread, started, caption, process, type, location);
@@ -343,7 +344,7 @@ $subtitle.ForeColor = $muted
 
 $clientSettings = Add-Card 24 108 360 306
 $null = Add-Text $clientSettings '01  입력할 클라 선택' 18 16 324 28 12 $true
-$clientHeader = Add-Text $clientSettings '창 등록을 누르고 열린 창 목록에서 선택하세요.' 18 49 324 25 9
+$clientHeader = Add-Text $clientSettings '창 등록에서 Gersang 게임 창만 선택할 수 있습니다.' 18 49 324 25 9
 $clientHeader.ForeColor = $muted
 $clientChecks = @()
 $clientTargets = @()
@@ -593,7 +594,7 @@ function Show-WindowPicker([int]$slot) {
                 [void]$list.Items.Add("$($entry.Title)  |  $($entry.ProcessName)  PID $($entry.Pid)  |  $($entry.Geometry)$registered")
             }
             $info.Text = if ($state.Entries.Count) { '제목이 같으면 PID, 화면 위치, 이미 등록된 클라 번호로 구분하세요.' }
-                         else { '열린 창을 찾지 못했습니다. 게임을 창 모드로 열고 새로고침하세요.' }
+                         else { 'Gersang 창을 찾지 못했습니다. 게임을 창 모드로 실행하고 새로고침하세요.' }
         }.GetNewClosure()
         $choose = {
             if ($list.SelectedIndex -lt 0) { $info.Text = '등록할 창을 한 개 선택하세요.'; return }
