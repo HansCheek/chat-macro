@@ -15,7 +15,7 @@ internal static class UpdaterTests
     private static UpdateManifest Sign(UpdateConfig config, RSACryptoServiceProvider rsa, string version, byte[] payload)
     {
         UpdateManifest manifest = new UpdateManifest { format = 1, repository = config.repository, version = version,
-            asset = "ChatMacro.exe", sha256 = StartupUpdater.Hash(payload) };
+            asset = "ChatMacro-Beta.exe", sha256 = StartupUpdater.Hash(payload) };
         manifest.signature = Convert.ToBase64String(rsa.SignData(StartupUpdater.Canonical(manifest), CryptoConfig.MapNameToOID("SHA256")));
         return manifest;
     }
@@ -45,17 +45,17 @@ internal static class UpdaterTests
             manifest.version = "1.2.0";
             manifest.asset = "other.exe";
             Assert(!StartupUpdater.VerifyManifest(config, manifest, out parsed), "Unexpected asset accepted");
-            manifest.asset = "ChatMacro.exe";
+            manifest.asset = "ChatMacro-Beta.exe";
             int downloads = 0;
             Func<string, int, int, byte[]> network = delegate(string url, int max, int timeout) {
                 Assert(url.StartsWith("https://github.com/test-owner/chat-macro/"), "Unexpected repository URL");
                 downloads++;
                 if (url.EndsWith("update.json")) return Encode(manifest);
-                Assert(url.EndsWith("/releases/download/v1.2.0/ChatMacro.exe"), "Unexpected asset URL");
+                Assert(url.EndsWith("/beta/beta-channel/1.2.0/ChatMacro-Beta.exe"), "Unexpected asset URL");
                 return payload;
             };
             string result = StartupUpdater.Resolve(config, new Version("1.1.0"), delegate { }, root, network);
-            Assert(result == Path.Combine(root, "1.2.0", "ChatMacro.exe"), "New update not selected");
+            Assert(result == Path.Combine(root, "1.2.0", "ChatMacro-Beta.exe"), "New update not selected");
             Assert(downloads == 2 && StartupUpdater.VerifyFile(result, manifest.sha256), "Download hash failed");
             Func<string, int, int, byte[]> offline = delegate { throw new IOException("Offline fixture"); };
             Assert(StartupUpdater.Resolve(config, new Version("1.1.0"), delegate { }, root, offline) == result, "Offline cache unavailable");
@@ -64,7 +64,7 @@ internal static class UpdaterTests
             manifest = Sign(config, rsa, "1.3.0", payload);
             string corrupt = StartupUpdater.Resolve(config, new Version("1.1.0"), delegate { }, root,
                 delegate(string url, int max, int timeout) { return url.EndsWith("update.json") ? Encode(manifest) : Encoding.UTF8.GetBytes("corrupt"); });
-            Assert(corrupt == result && !File.Exists(Path.Combine(root, "1.3.0", "ChatMacro.exe")), "Corrupt payload accepted");
+            Assert(corrupt == result && !File.Exists(Path.Combine(root, "1.3.0", "ChatMacro-Beta.exe")), "Corrupt payload accepted");
             File.WriteAllText(result, "locally tampered");
             Assert(StartupUpdater.Resolve(config, new Version("1.1.0"), delegate { }, root, offline) == null, "Tampered local cache accepted");
             string clean = Path.Combine(root, "clean");

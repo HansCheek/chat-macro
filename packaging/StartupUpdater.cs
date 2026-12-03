@@ -30,7 +30,7 @@ internal sealed class UpdateManifest
 internal static class StartupUpdater
 {
     internal static readonly string CacheRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatMacro", "Updates");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatMacroBeta", "Updates");
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
     internal static string ResolveWithWindow()
@@ -46,7 +46,7 @@ internal static class StartupUpdater
             splash.ControlBox = false;
             splash.BackColor = Color.FromArgb(246, 241, 252);
             using (Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)) splash.Icon = (Icon)icon.Clone();
-            Label label = new Label { Text = "최신 버전 확인 중...", Location = new Point(24, 23),
+            Label label = new Label { Text = "최신 테스트판 확인 중...", Location = new Point(24, 23),
                 Size = new Size(312, 48), Font = new Font("맑은 고딕", 11), ForeColor = Color.FromArgb(88, 57, 120) };
             ProgressBar bar = new ProgressBar { Location = new Point(24, 86), Size = new Size(312, 12), Style = ProgressBarStyle.Marquee };
             splash.Controls.Add(label);
@@ -102,7 +102,7 @@ internal static class StartupUpdater
         try
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            string manifestUrl = "https://github.com/" + config.repository + "/releases/latest/download/update.json";
+            string manifestUrl = ChannelUrl(config, "update.json");
             UpdateManifest remote = Json.Deserialize<UpdateManifest>(Encoding.UTF8.GetString(download(manifestUrl, 65536, 4500)));
             Version version;
             if (!VerifyManifest(config, remote, out version)) throw new InvalidDataException("Invalid update signature.");
@@ -112,7 +112,7 @@ internal static class StartupUpdater
             Directory.CreateDirectory(Path.GetDirectoryName(destination));
             if (!VerifyFile(destination, remote.sha256))
             {
-                string url = "https://github.com/" + config.repository + "/releases/download/v" + remote.version + "/ChatMacro.exe";
+                string url = ChannelUrl(config, "ChatMacro-Beta.exe");
                 byte[] bytes = download(url, 67108864, 20000);
                 if (!String.Equals(Hash(bytes), remote.sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Update checksum mismatch.");
@@ -138,6 +138,14 @@ internal static class StartupUpdater
         catch (Exception e) { Log(e); return candidate; }
     }
 
+    internal static string ChannelUrl(UpdateConfig config, string asset)
+    {
+        if (!Regex.IsMatch(config.repository ?? "", @"^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$") ||
+            (asset != "update.json" && asset != "ChatMacro-Beta.exe"))
+            throw new InvalidDataException("Invalid beta channel.");
+        return "https://raw.githubusercontent.com/" + config.repository + "/beta/beta-channel/" + asset;
+    }
+
     internal static string GetCachePath(string version)
     {
         return GetCachePath(version, CacheRoot);
@@ -146,12 +154,12 @@ internal static class StartupUpdater
     internal static string GetCachePath(string version, string cacheRoot)
     {
         if (!Regex.IsMatch(version ?? "", @"^\d{1,5}\.\d{1,5}\.\d{1,5}$")) throw new InvalidDataException("Invalid version.");
-        return Path.Combine(cacheRoot, version, "ChatMacro.exe");
+        return Path.Combine(cacheRoot, version, "ChatMacro-Beta.exe");
     }
 
     internal static byte[] Canonical(UpdateManifest manifest)
     {
-        return Encoding.UTF8.GetBytes("ChatMacro-Update-v1\n" + manifest.repository + "\n" + manifest.version + "\n" +
+        return Encoding.UTF8.GetBytes("ChatMacro-Beta-Update-v1\n" + manifest.repository + "\n" + manifest.version + "\n" +
             manifest.asset + "\n" + manifest.sha256.ToUpperInvariant() + "\n");
     }
 
@@ -160,7 +168,7 @@ internal static class StartupUpdater
         version = null;
         try
         {
-            if (manifest == null || manifest.format != 1 || manifest.repository != config.repository || manifest.asset != "ChatMacro.exe" ||
+            if (manifest == null || manifest.format != 1 || manifest.repository != config.repository || manifest.asset != "ChatMacro-Beta.exe" ||
                 !Regex.IsMatch(manifest.version ?? "", @"^\d{1,5}\.\d{1,5}\.\d{1,5}$") ||
                 !Version.TryParse(manifest.version, out version) || !Regex.IsMatch(manifest.sha256 ?? "", "^[a-fA-F0-9]{64}$")) return false;
             using (RSACryptoServiceProvider rsa = new RSACryptoServiceProvider())
@@ -192,12 +200,13 @@ internal static class StartupUpdater
         request.UserAgent = "ChatMacro-AutoUpdate/1.1";
         request.Timeout = timeout;
         request.ReadWriteTimeout = timeout;
-        request.MaximumAutomaticRedirections = 5;
+        request.AllowAutoRedirect = false;
+        request.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
         using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
         {
             string host = response.ResponseUri.Host;
-            if (response.ResponseUri.Scheme != "https" || !(host == "github.com" || host == "release-assets.githubusercontent.com" ||
-                host == "objects.githubusercontent.com" || host == "github-releases.githubusercontent.com")) throw new InvalidDataException("Unexpected update host.");
+            if (response.StatusCode != HttpStatusCode.OK || response.ResponseUri.Scheme != "https" ||
+                host != "raw.githubusercontent.com") throw new InvalidDataException("Unexpected beta update response.");
             if (response.ContentLength > maxBytes) throw new InvalidDataException("Update too large.");
             using (Stream stream = response.GetResponseStream())
             using (MemoryStream output = new MemoryStream())

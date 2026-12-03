@@ -138,8 +138,105 @@ public static class MacroKeyboard {
         }
     }
 }
+public sealed class ClientWindow {
+    [StructLayout(LayoutKind.Sequential)] struct RectNative { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr arg);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowCallback callback, IntPtr arg);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RectNative rect);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder value, int max);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder value, int max);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+    public readonly IntPtr Handle;
+    public readonly uint Pid;
+    public readonly uint ThreadId;
+    public readonly long Started;
+    public readonly string Title;
+    public readonly string ProcessName;
+    public readonly string ClassName;
+    public readonly string Geometry;
+    static readonly uint OwnPid = CurrentPid();
+    static uint CurrentPid() { using (var p = System.Diagnostics.Process.GetCurrentProcess()) return (uint)p.Id; }
+    ClientWindow(IntPtr handle, uint pid, uint thread, long started, string title, string processName, string className, string geometry) {
+        Handle = handle; Pid = pid; ThreadId = thread; Started = started; Title = title;
+        ProcessName = processName; ClassName = className; Geometry = geometry;
+    }
+    static ClientWindow Inspect(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero || hwnd == GetShellWindow() || !IsWindowVisible(hwnd)) return null;
+        uint pid;
+        uint thread = GetWindowThreadProcessId(hwnd, out pid);
+        if (thread == 0 || pid == OwnPid) return null;
+        var title = new System.Text.StringBuilder(512);
+        var className = new System.Text.StringBuilder(256);
+        GetWindowText(hwnd, title, title.Capacity);
+        GetClassName(hwnd, className, className.Capacity);
+        string type = className.ToString();
+        if (type == "Shell_TrayWnd" || type == "Shell_SecondaryTrayWnd" || type == "Progman" || type == "WorkerW" || type == "#32770") return null;
+        RectNative rect;
+        bool measured = GetWindowRect(hwnd, out rect);
+        bool minimized = IsIconic(hwnd);
+        if (title.Length == 0 && (!measured || minimized || rect.Right - rect.Left < 150 || rect.Bottom - rect.Top < 100 || GetWindow(hwnd, 4) != IntPtr.Zero)) return null;
+        string process = "";
+        long started = 0;
+        try {
+            using (var p = System.Diagnostics.Process.GetProcessById((int)pid)) {
+                process = p.ProcessName;
+                try { started = p.StartTime.ToUniversalTime().Ticks; }
+                catch (System.ComponentModel.Win32Exception) {}
+                catch (UnauthorizedAccessException) {}
+            }
+        } catch (System.ComponentModel.Win32Exception) {} catch (ArgumentException) {} catch (InvalidOperationException) {} catch (UnauthorizedAccessException) {}
+        string location = minimized ? "최소화됨" : (measured ? String.Format("X {0}, Y {1}", rect.Left, rect.Top) : "위치 미확인");
+        string caption = title.Length == 0 ? (String.IsNullOrEmpty(process) ? type : process) : title.ToString();
+        return new ClientWindow(hwnd, pid, thread, started, caption, process, type, location);
+    }
+    public static ClientWindow[] List() {
+        var list = new System.Collections.Generic.List<ClientWindow>();
+        EnumWindowCallback callback = delegate(IntPtr hwnd, IntPtr arg) {
+            ClientWindow entry = Inspect(hwnd);
+            if (entry != null) list.Add(entry);
+            return true;
+        };
+        EnumWindows(callback, IntPtr.Zero);
+        return list.ToArray();
+    }
+    public bool SameApp(ClientWindow other) {
+        if (String.Equals(ClassName, other.ClassName, StringComparison.Ordinal) && !String.IsNullOrEmpty(ClassName)) return true;
+        return !String.IsNullOrEmpty(ProcessName) && String.Equals(ProcessName, other.ProcessName, StringComparison.OrdinalIgnoreCase);
+    }
+    public bool Alive() {
+        uint pid;
+        if (!IsWindow(Handle) || !IsWindowVisible(Handle) ||
+            GetWindowThreadProcessId(Handle, out pid) != ThreadId || pid != Pid) return false;
+        var type = new System.Text.StringBuilder(256);
+        GetClassName(Handle, type, type.Capacity);
+        if (!String.Equals(type.ToString(), ClassName, StringComparison.Ordinal)) return false;
+        if (Started == 0) return true;
+        try {
+            using (var p = System.Diagnostics.Process.GetProcessById((int)pid))
+                return p.StartTime.ToUniversalTime().Ticks == Started;
+        } catch { return false; }
+    }
+    public bool Focused() { return Alive() && GetForegroundWindow() == Handle && !IsIconic(Handle); }
+    public void Activate() {
+        if (!Alive()) throw new InvalidOperationException("등록된 클라를 다시 지정하세요.");
+        if (Focused()) return;
+        if (IsIconic(Handle)) ShowWindowAsync(Handle, 9);
+        SetForegroundWindow(Handle);
+    }
+
+
+}
 public static class MacroApp {
-    public const string Id = "Hans.ChatMacro.Desktop";
+    public const string Id = "Hans.ChatMacro.Beta";
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
     public static void Configure() {
@@ -244,63 +341,43 @@ $title = Add-Text $form '클라이언트 반복 매크로' 90 18 640 38 21 $true
 $subtitle = Add-Text $form '선택한 클라만, 원하는 간격으로. Enter → 입력 내용 → Enter' 93 64 640 25 10
 $subtitle.ForeColor = $muted
 
-$hotkeyOptions = [ordered]@{}
-$keyScans = [ordered]@{
-    '1' = 0x02; '2' = 0x03; '3' = 0x04; '4' = 0x05; '5' = 0x06; '6' = 0x07
-    'Q' = 0x10; 'W' = 0x11; 'E' = 0x12
-    'F5' = 0x3F; 'F6' = 0x40; 'F7' = 0x41; 'F8' = 0x42; 'F9' = 0x43
-    'F10' = 0x44; 'F11' = 0x57; 'F12' = 0x58
-}
-foreach ($modifier in @('Ctrl', 'Shift', 'Alt')) {
-    $modifierScan = switch ($modifier) { 'Ctrl' { 0x1D } 'Shift' { 0x2A } 'Alt' { 0x38 } }
-    foreach ($key in $keyScans.Keys) {
-        $hotkeyOptions["$modifier + $key"] = @{ Modifier = $modifierScan; Scan = $keyScans[$key] }
-    }
-}
-foreach ($key in @('F10', 'F11', 'F12')) {
-    $hotkeyOptions[$key] = @{ Modifier = 0; Scan = $keyScans[$key] }
-}
-$hotkeyOptions['` (백틱)'] = @{ Modifier = 0; Scan = 0x29 }
-$hotkeyOptions['\ (백슬래시)'] = @{ Modifier = 0; Scan = 0x2B }
-$hotkeyOptions['Scroll Lock'] = @{ Modifier = 0; Scan = 0x46 }
 $clientSettings = Add-Card 24 108 360 306
 $null = Add-Text $clientSettings '01  입력할 클라 선택' 18 16 324 28 12 $true
-$clientHeader = Add-Text $clientSettings '고상 트레이더스의 개별 전환 단축키와 맞춰 주세요.' 18 49 324 24 9
+$clientHeader = Add-Text $clientSettings '창 등록을 누르고 열린 창 목록에서 선택하세요.' 18 49 324 25 9
 $clientHeader.ForeColor = $muted
 $clientChecks = @()
-$clientHotkeys = @()
-$defaultHotkeys = @('Ctrl + F10', 'Ctrl + F11', 'Shift + F11')
+$clientTargets = @()
+$clientTips = New-Object System.Windows.Forms.ToolTip
+$script:boundWindows = @{}
 for ($slot = 0; $slot -lt 3; $slot++) {
     $check = New-Object System.Windows.Forms.CheckBox
     $check.Text = "$($slot + 1)클 입력"
     $check.Checked = $true
     $check.Location = New-Object System.Drawing.Point(18, (87 + $slot * 58))
-    $check.Size = New-Object System.Drawing.Size(108, 30)
+    $check.Size = New-Object System.Drawing.Size(96, 30)
     $check.Font = New-Object System.Drawing.Font('맑은 고딕', 11, [System.Drawing.FontStyle]::Bold)
     $check.ForeColor = $accent
-    $combo = New-Object System.Windows.Forms.ComboBox
-    $combo.DropDownStyle = 'DropDownList'
-    $combo.Location = New-Object System.Drawing.Point(132, (87 + $slot * 58))
-    $combo.Size = New-Object System.Drawing.Size(210, 30)
-    $combo.MaxDropDownItems = 12
-    [void]$combo.Items.AddRange([object[]]@($hotkeyOptions.Keys))
-    $combo.SelectedItem = $defaultHotkeys[$slot]
-    $check.Tag = @{ Hotkey = $combo; Input = $null }
+    $register = Add-Button $clientSettings '창 등록' 118 (87 + $slot * 58) 224 30
+    $register.Tag = $slot + 1
+    $register.Add_Click({ param($sender, $e) Show-WindowPicker ([int]$sender.Tag) })
+    $check.Tag = @{ Input = $null }
     $check.Add_CheckedChanged({
         param($sender, $eventArgs)
-        $sender.Tag.Hotkey.Enabled = $sender.Checked
         if ($null -ne $sender.Tag.Input) { $sender.Tag.Input.Enabled = $sender.Checked }
         if ($sender.Checked) { $sender.ForeColor = $accent }
         else { $sender.ForeColor = $muted }
     })
     $clientSettings.Controls.Add($check)
-    $clientSettings.Controls.Add($combo)
     $clientChecks += $check
-    $clientHotkeys += $combo
+    $clientTargets += $register
 }
-$clientHint = Add-Text $clientSettings '체크한 클라만 순서대로 입력 · 기본값 1은 예시' 18 267 324 24 9
+$clientHint = Add-Text $clientSettings '한 바퀴 입력이 끝나면 1클로 돌아갑니다.' 18 237 324 43 9
 $clientHint.ForeColor = $muted
-
+$trial = New-Object System.Windows.Forms.CheckBox
+$trial.Text = '전환만 1회 테스트 (입력·클릭 없음)'
+$trial.Location = New-Object System.Drawing.Point(18, 278)
+$trial.Size = New-Object System.Drawing.Size(324, 24)
+$clientSettings.Controls.Add($trial)
 $repeatCard = Add-Card 404 108 332 204
 $null = Add-Text $repeatCard '02  반복 간격' 18 16 296 28 12 $true
 $interval = New-Object System.Windows.Forms.NumericUpDown
@@ -428,7 +505,7 @@ if (-not $currentVersion) {
     }
 }
 $versionLink = New-Object System.Windows.Forms.LinkLabel
-$versionLink.Text = if ($currentVersion) { 'v' + $currentVersion } else { '개발 버전' }
+$versionLink.Text = if ($currentVersion) { '테스트 v' + $currentVersion } else { '개발 버전' }
 $versionLink.Location = New-Object System.Drawing.Point(632, 725)
 $versionLink.Size = New-Object System.Drawing.Size(104, 22)
 $versionLink.TextAlign = 'MiddleRight'
@@ -438,7 +515,7 @@ $versionLink.ActiveLinkColor = [System.Drawing.ColorTranslator]::FromHtml('#7443
 $versionLink.VisitedLinkColor = $accent
 $versionLink.LinkBehavior = 'HoverUnderline'
 $versionLink.Cursor = [System.Windows.Forms.Cursors]::Hand
-$releasePage = 'https://github.com/HansCheek/chat-macro/releases'
+$releasePage = 'https://github.com/HansCheek/chat-macro/tree/beta'
 $versionLink.Add_LinkClicked({
     try { Start-Process -FilePath $releasePage -ErrorAction Stop }
     catch { $status.Text = '● 릴리스 페이지를 열지 못했습니다' }
@@ -454,7 +531,8 @@ $script:phase = 0
 $script:client = 0
 $script:clientIndex = 0
 $script:activeClients = @()
-$script:activeHotkeys = @{}
+$script:activeWindows = @{}
+$script:trialRun = $false
 $script:activeTextElements = @{}
 $script:textIndex = 0
 $script:count = 0
@@ -466,6 +544,83 @@ $script:shutdownAfterStop = $false
 $script:shutdownPending = $false
 $script:shutdownDue = 0
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
+function Save-ClientWindow([int]$slot, [ClientWindow]$target) {
+    if ($null -eq $target -or -not $target.Alive()) {
+        throw '선택한 창이 닫혔거나 바뀌었습니다. 목록을 새로고침해 주세요.'
+    }
+    foreach ($other in $script:boundWindows.Keys) {
+        $otherWindow = $script:boundWindows[$other]
+        if ($other -ne $slot -and $otherWindow.Alive()) {
+            if ($otherWindow.Handle -eq $target.Handle) { throw "이미 ${other}클로 등록된 창입니다." }
+            if (-not $otherWindow.SameApp($target)) {
+                throw "다른 클라와 동일한 게임의 창을 선택하세요."
+            }
+        }
+    }
+    $script:boundWindows[$slot] = $target
+    $clientTargets[$slot - 1].Text = '창 등록됨'
+    $clientTips.SetToolTip($clientTargets[$slot - 1], "$($target.Title) · PID $($target.Pid)")
+    $status.Text = "● ${slot}클 등록 완료 · $($target.Title) (PID $($target.Pid))"
+}
+function Show-WindowPicker([int]$slot) {
+    if ($script:running) { return }
+    $picker = New-Object System.Windows.Forms.Form
+    try {
+        $picker.Text = "${slot}클 창 선택"
+        $picker.StartPosition = 'CenterParent'
+        $picker.FormBorderStyle = 'FixedDialog'
+        $picker.ShowInTaskbar = $false
+        $picker.MaximizeBox = $false
+        $picker.MinimizeBox = $false
+        $picker.ClientSize = New-Object System.Drawing.Size(700, 360)
+        $picker.Font = $form.Font
+        $info = Add-Text $picker '제목이 같으면 PID, 화면 위치, 이미 등록된 클라 번호로 구분하세요.' 15 12 670 27 9
+        $list = New-Object System.Windows.Forms.ListBox
+        $list.Location = New-Object System.Drawing.Point(15, 44)
+        $list.Size = New-Object System.Drawing.Size(670, 250)
+        $list.IntegralHeight = $false
+        $list.HorizontalScrollbar = $true
+        $picker.Controls.Add($list)
+        $state = @{ Entries = @(); Selected = $null; Bound = $script:boundWindows }
+        $refreshList = {
+            $state.Entries = @([ClientWindow]::List())
+            $list.Items.Clear()
+            foreach ($entry in $state.Entries) {
+                $used = @($state.Bound.Keys | Where-Object {
+                    $state.Bound[$_].Handle -eq $entry.Handle -and $state.Bound[$_].Alive()
+                })
+                $registered = if ($used.Count) { " · $($used[0])클 등록됨" } else { '' }
+                [void]$list.Items.Add("$($entry.Title)  |  $($entry.ProcessName)  PID $($entry.Pid)  |  $($entry.Geometry)$registered")
+            }
+            $info.Text = if ($state.Entries.Count) { '제목이 같으면 PID, 화면 위치, 이미 등록된 클라 번호로 구분하세요.' }
+                         else { '열린 창을 찾지 못했습니다. 게임을 창 모드로 열고 새로고침하세요.' }
+        }.GetNewClosure()
+        $choose = {
+            if ($list.SelectedIndex -lt 0) { $info.Text = '등록할 창을 한 개 선택하세요.'; return }
+            $state.Selected = $state.Entries[$list.SelectedIndex]
+            $picker.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        }.GetNewClosure()
+        $refresh = Add-Button $picker '새로고침' 15 311 130 34
+        $refresh.Add_Click($refreshList)
+        $cancel = Add-Button $picker '취소' 405 311 130 34
+        $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $ok = Add-Button $picker '이 창 등록' 550 311 135 34
+        $ok.Add_Click($choose)
+        $list.Add_DoubleClick($choose)
+        $picker.AcceptButton = $ok
+        $picker.CancelButton = $cancel
+        & $refreshList
+        if ($picker.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {
+            Save-ClientWindow $slot $state.Selected
+        }
+    } catch {
+        $reason = $_.Exception.GetBaseException().Message
+        $status.Text = "● 등록 실패: $reason"
+        [void][System.Windows.Forms.MessageBox]::Show($form, $reason, '클라 창 등록 오류')
+    } finally {
+        $picker.Dispose()
+    }
+}
 function Stop-Macro {
     $script:running = $false
     $script:paused = $false
@@ -493,22 +648,23 @@ function Start-Macro {
         return
     }
     $selected = @()
-    $selectedHotkeys = @{}
+    $selectedWindows = @{}
     $selectedTextElements = @{}
-    $usedHotkeys = @()
+    if (-not $script:boundWindows.ContainsKey(1) -or -not $script:boundWindows[1].Alive()) {
+        $status.Text = '● 돌아갈 1클 창을 먼저 등록하세요'
+        return
+    }
+    $selectedWindows[1] = $script:boundWindows[1]
     for ($slot = 0; $slot -lt 3; $slot++) {
         if (-not $clientChecks[$slot].Checked) { continue }
-        $name = [string]$clientHotkeys[$slot].SelectedItem
-        if (-not $hotkeyOptions.Contains($name)) {
-            $status.Text = "● $($slot + 1)클 전환 단축키를 선택하세요"
+        $number = $slot + 1
+        if (-not $script:boundWindows.ContainsKey($number) -or -not $script:boundWindows[$number].Alive()) {
+            $status.Text = "● ${number}클 창을 다시 등록하세요"
             return
         }
-        if ($usedHotkeys -contains $name) {
-            $status.Text = '● 선택한 클라의 전환 단축키가 중복됩니다'
-            return
-        }
+        $selectedWindows[$number] = $script:boundWindows[$number]
         $content = $clientInputs[$slot].Text
-        if ([string]::IsNullOrWhiteSpace($content)) {
+        if (-not $trial.Checked -and [string]::IsNullOrWhiteSpace($content)) {
             $status.Text = "● $($slot + 1)클에 입력할 내용을 적어 주세요"
             return
         }
@@ -523,20 +679,20 @@ function Start-Macro {
         while ($elements.MoveNext()) { $clientElements += $elements.GetTextElement() }
         $selectedTextElements[$slot + 1] = $clientElements
         $selected += ($slot + 1)
-        $selectedHotkeys[$slot + 1] = $hotkeyOptions[$name]
-        $usedHotkeys += $name
     }
     if ($selected.Count -eq 0) {
         $status.Text = '● 입력할 클라를 하나 이상 체크하세요'
         return
     }
+    $script:trialRun = $trial.Checked
     $script:activeTextElements = $selectedTextElements
     $script:textIndex = 0
     $script:activeClients = $selected
-    $script:activeHotkeys = $selectedHotkeys
+    $script:activeWindows = $selectedWindows
     $script:clientIndex = 0
     $script:period = [double]$interval.Value * 1000
-    $script:due = $watch.ElapsedMilliseconds + $script:period
+    $delay = if ($script:trialRun) { 750 } else { $script:period }
+    $script:due = $watch.ElapsedMilliseconds + $delay
     $script:phase = 0
     $script:client = 0
     $script:count = 0
@@ -545,7 +701,7 @@ function Start-Macro {
     $script:pausedAt = 0
     $script:stopAt = 0
     $script:shutdownAfterStop = $autoStop.Checked -and $shutdownOption.Checked
-    if ($autoStop.Checked) {
+    if ($autoStop.Checked -and -not $script:trialRun) {
         $script:stopAt = $watch.ElapsedMilliseconds + ([double]$stopMinutes.Value * 60000)
     }
     $autoSettings.Enabled = $false
@@ -669,19 +825,35 @@ function Test-AutoStop {
 }
 
 function Select-Client {
-    $key = $script:activeHotkeys[$script:client]
-    if ($null -eq $key) { throw 'Invalid client number' }
-    if ($key.Modifier -eq 0) { [MacroKeyboard]::Press($key.Scan) }
-    else { [MacroKeyboard]::Chord($key.Modifier, $key.Scan) }
+    $target = $script:activeWindows[$script:client]
+    if ($null -eq $target) { throw '대상 창이 등록되지 않았습니다.' }
+    $target.Activate()
+}
+function Assert-ClientFocus {
+    $target = $script:activeWindows[$script:client]
+    if (-not $target.Focused()) {
+        throw "$($script:client)클이 활성 상태가 아니어서 입력을 중지했습니다. 창과 등록 상태를 확인해 주세요."
+    }
 }
 function Switch-Client {
     Select-Client
-    $script:phase = 1
+    $script:phase = 5
     $script:due = $watch.ElapsedMilliseconds + 1000
     $status.Text = "● $($script:client)클 입력 중 · $($script:count)회 완료"
     $form.Text = "매크로 실행 중 · $($script:client)클"
 }
 
+function Send-ChatEnter { [MacroKeyboard]::Press(0x1C) }
+function Send-ChatCharacter([string]$text) { [MacroKeyboard]::TypeElement($text) }
+function Move-ToNextClient {
+    if ($script:clientIndex -lt ($script:activeClients.Count - 1)) {
+        $script:phase = 4
+        $script:due = $watch.ElapsedMilliseconds + 1000
+    } else {
+        $script:phase = 7
+        $script:due = $watch.ElapsedMilliseconds + 250
+    }
+}
 function Invoke-MacroStep {
     if (Test-AutoStop) { return }
     switch ($script:phase) {
@@ -691,14 +863,16 @@ function Invoke-MacroStep {
             Switch-Client
         }
         1 {
-            [MacroKeyboard]::Press(0x1C)
+            Assert-ClientFocus
+            Send-ChatEnter
             $script:textIndex = 0
             $script:phase = 2
             $script:due = $watch.ElapsedMilliseconds + 150
         }
         2 {
+            Assert-ClientFocus
             $clientText = $script:activeTextElements[$script:client]
-            [MacroKeyboard]::TypeElement($clientText[$script:textIndex])
+            Send-ChatCharacter $clientText[$script:textIndex]
             $script:textIndex++
             if ($script:textIndex -ge $clientText.Count) {
                 $script:phase = 3
@@ -708,21 +882,38 @@ function Invoke-MacroStep {
             }
         }
         3 {
-            [MacroKeyboard]::Press(0x1C)
-            if ($script:clientIndex -lt ($script:activeClients.Count - 1)) {
-                $script:phase = 4
-                $script:due = $watch.ElapsedMilliseconds + 1000
-            } else {
-                $script:count++
-                $script:client = 0
-                $script:phase = 0
-                $script:due = $watch.ElapsedMilliseconds + $script:period
-            }
+            Assert-ClientFocus
+            Send-ChatEnter
+            Move-ToNextClient
         }
         4 {
             $script:clientIndex++
             $script:client = $script:activeClients[$script:clientIndex]
             Switch-Client
+        }
+        5 {
+            Assert-ClientFocus
+            if ($script:trialRun) { Move-ToNextClient; return }
+            $script:phase = 1
+            $script:due = $watch.ElapsedMilliseconds
+        }
+        7 {
+            $script:client = 1
+            Select-Client
+            $script:phase = 8
+            $script:due = $watch.ElapsedMilliseconds + 750
+        }
+        8 {
+            Assert-ClientFocus
+            $script:count++
+            if ($script:trialRun) {
+                Stop-Macro
+                $status.Text = '● 전환 테스트 완료 · 1클 복귀'
+                return
+            }
+            $script:client = 0
+            $script:phase = 0
+            $script:due = $watch.ElapsedMilliseconds + $script:period
         }
     }
 }
@@ -750,8 +941,10 @@ $timer.Add_Tick({
     try {
         Invoke-MacroStep
     } catch {
+        $reason = $_.Exception.GetBaseException().Message
         Stop-Macro
-        [System.Windows.Forms.MessageBox]::Show("Windows에서 입력 전송을 거부해 중지했습니다.`n대상 프로그램이 관리자 권한이면 실행.bat도 관리자 권한으로 실행해 보세요.", '간단 반복 매크로')
+        $status.Text = "● 안전 중지 · $reason"
+        [void][System.Windows.Forms.MessageBox]::Show($reason, '채팅 매크로 · 안전 중지')
     }
 })
 $form.Add_Shown({
@@ -764,6 +957,7 @@ $form.Add_Shown({
 })
 $form.Add_FormClosed({
     $versionToolTip.Dispose()
+    $clientTips.Dispose()
     $script:running = $false
     $timer.Stop()
     $timer.Dispose()

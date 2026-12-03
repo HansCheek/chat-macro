@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("채팅 매크로")]
 [assembly: AssemblyDescription("선택한 클라이언트에 채팅을 자동 입력하는 반복 매크로")]
-[assembly: AssemblyProduct("Chat Macro")]
+[assembly: AssemblyProduct("Chat Macro Beta")]
 
 internal static class ChatMacroLauncher
 {
@@ -18,7 +18,7 @@ internal static class ChatMacroLauncher
     [STAThread]
     private static int Main(string[] args)
     {
-        Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID("Hans.ChatMacro.Desktop"));
+        Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID("Hans.ChatMacro.Beta"));
         Application.EnableVisualStyles();
         if (Array.IndexOf(args, "--updated-start") < 0)
         {
@@ -35,7 +35,7 @@ internal static class ChatMacroLauncher
             }
         }
         string session = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ChatMacro", "Sessions", Guid.NewGuid().ToString("N"));
+            "ChatMacroBeta", "Sessions", Guid.NewGuid().ToString("N"));
         try
         {
             ExtractResources(session);

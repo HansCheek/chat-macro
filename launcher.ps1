@@ -1,6 +1,6 @@
-$macroPath = Join-Path $PSScriptRoot 'macro.ps1'
+﻿$macroPath = Join-Path $PSScriptRoot 'macro.ps1'
 $launchArguments = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $macroPath
-$portableExecutable = Join-Path $PSScriptRoot 'dist\ChatMacro.exe'
+$portableExecutable = Join-Path $PSScriptRoot 'dist\ChatMacro-Beta.exe'
 try {
     if (Test-Path -LiteralPath $portableExecutable) {
         Start-Process -FilePath $portableExecutable -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -Verb RunAs -ErrorAction Stop
