@@ -25,7 +25,7 @@ internal static class MacroRuntime
                 shell.Runspace = runspace;
                 shell.AddScript(source);
                 shell.Invoke();
-                if (shell.HadErrors) throw new InvalidOperationException(shell.Streams.Error[0].ToString());
+                if (shell.Streams.Error.Count > 0) throw new InvalidOperationException(shell.Streams.Error[0].ToString());
             }
         }
         return 0;
